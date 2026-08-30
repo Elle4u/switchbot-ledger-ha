@@ -1,0 +1,13 @@
+{
+  "domain": "switchbot_ledger",
+  "name": "SwitchBot Ledger",
+  "codeowners": ["@marl1w"],
+  "config_flow": true,
+  "dependencies": ["bluetooth", "switchbot"],
+  "documentation": "https://github.com/marl1w/switchbot-ledger-ha",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/marl1w/switchbot-ledger-ha/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

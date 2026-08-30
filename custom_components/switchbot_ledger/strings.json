@@ -1,0 +1,43 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Select a SwitchBot lock",
+        "description": "Adds operation events and keypad battery on top of the SwitchBot Bluetooth integration. Repeat this setup once per lock.",
+        "data": {
+          "lock_entry_id": "Lock"
+        }
+      },
+      "keypad": {
+        "title": "Select the keypad on this door",
+        "description": "Only keypads currently in Bluetooth range are listed. This cannot be detected automatically, because the lock's log identifies a keypad by an id assigned at pairing rather than by its Bluetooth address.",
+        "data": {
+          "keypad_address": "Keypad"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "This lock is already set up.",
+      "no_locks": "No SwitchBot locks are available. Set the lock up in the SwitchBot Bluetooth integration first, or every lock is already configured here.",
+      "lock_gone": "That SwitchBot lock no longer exists."
+    }
+  },
+  "entity": {
+    "event": {
+      "operation": {
+        "name": "Operation"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Keypad",
+        "description": "Choose the SwitchBot keypad on this door. Only keypads currently in Bluetooth range are listed; a keypad that is already configured stays listed even if it is out of range.",
+        "data": {
+          "keypad_address": "Keypad"
+        }
+      }
+    }
+  }
+}
