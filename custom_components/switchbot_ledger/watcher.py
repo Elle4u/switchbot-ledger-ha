@@ -17,6 +17,22 @@ from .lock_log import LockLogEntry, async_read_log, collapse
 # Watching it catches operations a state-change trigger would miss.
 SEQUENCE_BYTE = 6
 
+# The counter moves when the operation *starts*, but the record is only
+# committed once the motor has finished, so a read fired straight off the
+# advertisement usually still returns the previous operation. Villa 2 spent a
+# whole day one record behind that way, twice letting the alarm trigger on a
+# fingerprint that should have disarmed it. So keep reading until a record we
+# have not seen shows up, and then once more to catch anything written behind
+# it. Reads are backed off because each one is a BLE connection to a
+# battery-powered lock.
+READ_TIMEOUT = 120
+# Tight at first, because the record normally lands within a few seconds of the
+# motor stopping, then stretched out so a lock that never writes one does not
+# cost 60 BLE connections. The last value repeats until the timeout.
+RETRY_DELAYS = (2, 2, 3, 5, 8, 15, 30)
+# Short, since by then the lock has demonstrably finished writing.
+DRAIN_DELAY = 3
+
 
 class LockLogWatcher:
     """Read new log records from one lock whenever it reports activity."""
@@ -33,6 +49,8 @@ class LockLogWatcher:
         self.last_operation: LockLogEntry | None = None
         self._last_sequence: int | None = None
         self._cancel: Callable[[], None] | None = None
+        self._hunt: asyncio.Task | None = None
+        self._pending = False
 
     @property
     def device(self):
@@ -71,6 +89,9 @@ class LockLogWatcher:
         if self._cancel is not None:
             self._cancel()
             self._cancel = None
+        if self._hunt is not None and not self._hunt.done():
+            self._hunt.cancel()
+        self._hunt = None
 
     @callback
     def _async_advertisement(
@@ -87,13 +108,50 @@ class LockLogWatcher:
             return
         first_seen = self._last_sequence is None
         self._last_sequence = sequence
-        if not first_seen:
-            self.hass.async_create_task(self._async_read())
-
-    async def _async_read(self, announce: bool = True, limit: int = 20) -> None:
-        """Read records newer than the last one seen and fan them out."""
-        if self._read_lock.locked():
+        if first_seen:
             return
+        # A counter move during a hunt is never dropped: the running hunt picks
+        # the flag up and starts over with a fresh deadline.
+        self._pending = True
+        if self._hunt is None or self._hunt.done():
+            self._hunt = self.hass.async_create_task(self._async_hunt())
+
+    async def _async_hunt(self) -> None:
+        """Read until the record behind the counter move appears, or give up."""
+        while self._pending:
+            self._pending = False
+            deadline = self.hass.loop.time() + READ_TIMEOUT
+            attempt = 0
+            found = False
+            while True:
+                if await self._async_read():
+                    found = True
+                    # One more read: a lock/unlock and the door record that
+                    # follows it are written a second or two apart.
+                    wait = DRAIN_DELAY
+                elif found:
+                    # Nothing left behind the record we just took.
+                    break
+                else:
+                    wait = RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)]
+                    attempt += 1
+                remaining = deadline - self.hass.loop.time()
+                if remaining <= 0:
+                    break
+                await asyncio.sleep(min(wait, remaining))
+            if not found:
+                LOGGER.warning(
+                    "%s: no new log record within %s s of the lock reporting activity",
+                    self.title,
+                    READ_TIMEOUT,
+                )
+
+    async def _async_read(self, announce: bool = True, limit: int = 20) -> bool:
+        """Read records newer than the last one seen and fan them out.
+
+        Returns True when the lock had something new, which is what tells a
+        hunt it can stop waiting.
+        """
         async with self._read_lock:
             try:
                 entries = await async_read_log(
@@ -101,19 +159,21 @@ class LockLogWatcher:
                 )
             except Exception:  # noqa: BLE001 - a BLE read must never kill the watcher
                 LOGGER.exception("%s: failed to read the lock log", self.title)
-                return
+                return False
 
             if not entries:
-                return
+                return False
             self._last_timestamp = max(entry.timestamp for entry in entries)
             if not (operations := collapse(entries)):
-                return
+                # Door-sensor records are new, but nothing to announce.
+                return True
             # Kept even when not announcing, so the sensors show the last known
             # operation straight after a restart instead of nothing.
             self.last_operation = operations[-1]
             if not announce:
-                return
+                return True
             for entry in operations:
                 LOGGER.debug("%s: %s %s", self.title, entry.source, entry.action)
                 for listener in self._listeners:
                     listener(entry)
+            return True

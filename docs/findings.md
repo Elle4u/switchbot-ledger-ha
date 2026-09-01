@@ -72,3 +72,37 @@ labelled `MANUAL` where it is the verification half of another event. And it
 ships a forked `PySwitchbot` pinned in its manifest, which replaces the version
 Home Assistant core pins with one predating several device families. This
 integration uses the stock library and declares no requirements at all.
+
+## The record is not there when the advertisement says it is
+
+The watcher reads the log when the lock's advertisement counter moves. That
+counter moves when the operation *starts*; the record is only committed once the
+motor has finished. A read fired straight off the advertisement therefore
+returns the operation *before* the one that just happened.
+
+This surfaced on 2026-09-01, when two fingerprint unlocks on one door failed to
+disarm the alarm because the record reached Home Assistant 3 minutes and 90
+minutes late. Aligning that day's twenty publications against the lock's own
+state changes shows the shift exactly: every published record maps onto the
+*previous* operation with a constant 9 m 07 s offset — that lock's clock is nine
+minutes slow, which is what made the lag look erratic rather than systematic.
+
+    published 16:58:10   record 16:45:23 (+9:07 = 16:54:30)  the 16:54:28 unlock
+    published 16:59:52   record 16:49:00 (+9:07 = 16:58:07)  the 16:58:09 unlock
+
+The cases that did work were the ones where a second advertisement happened to
+arrive after the first read had finished, triggering a second read 4-10 seconds
+later that picked the record up. Waiting for that to happen by luck is what the
+alarm was relying on.
+
+So a counter move now starts a *hunt* rather than a single read: keep reading
+until a record newer than the last one seen appears, then read once more to
+catch anything written behind it (a lock or unlock and its door record are
+written a second or two apart). Attempts back off — 2, 2, 3, 5, 8, 15, then 30
+seconds — because each one is a BLE connection to a battery-powered lock, and
+the whole hunt gives up after 120 seconds with a warning. A counter move
+arriving mid-hunt is no longer dropped: it restarts the hunt with a fresh
+deadline.
+
+In the failure case above this resolves in about 8 seconds, comfortably inside
+the alarm's 34-second entry delay.
