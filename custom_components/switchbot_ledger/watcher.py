@@ -114,7 +114,12 @@ class LockLogWatcher:
         # the flag up and starts over with a fresh deadline.
         self._pending = True
         if self._hunt is None or self._hunt.done():
-            self._hunt = self.hass.async_create_task(self._async_hunt())
+            # Background, because a hunt runs for up to READ_TIMEOUT and a tracked
+            # task that long blocks Home Assistant's start phase: a lock reporting
+            # activity during startup held bootstrap open until it gave up waiting.
+            self._hunt = self.entry.async_create_background_task(
+                self.hass, self._async_hunt(), name=f"{self.title} log hunt"
+            )
 
     async def _async_hunt(self) -> None:
         """Read until the record behind the counter move appears, or give up."""
