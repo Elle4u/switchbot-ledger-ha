@@ -90,7 +90,8 @@ Each of these was tested, not assumed:
   window.
 - Timestamps come from the lock's own clock and are UTC.
 - Records are returned newest first.
-- The lock's advertisement carries an event counter at `manufacturer_data[6]`
-  which increments on every recorded event. Watching it is a better read trigger
-  than lock entity state, because it also fires for operations that leave the
-  state unchanged — locking an already-locked door, for instance.
+- The lock's advertisement carries a counter at `manufacturer_data[6]` which
+  increments on every recorded event. Watching it is a better read trigger than
+  lock entity state, because it also fires for operations that leave the state
+  unchanged — locking an already-locked door, for instance. It also moves while
+  a BLE client is connected, so moves seen during a connection are not events.

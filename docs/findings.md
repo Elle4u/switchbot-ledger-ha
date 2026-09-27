@@ -106,3 +106,28 @@ deadline.
 
 In the failure case above this resolves in about 8 seconds, comfortably inside
 the alarm's 34-second entry delay.
+
+## The counter also counts Home Assistant
+
+The counter is not only an event counter. It moves while Home Assistant is
+connected to the lock: reading the log bumps it, and PySwitchbot's
+`SwitchbotSequenceDevice` answers every move with a status poll of its own,
+another connection. Captured on 2026-09-27: over six minutes, every move on both
+locks landed inside one of Home Assistant's own BLE sessions, and none while the
+locks sat idle.
+
+Taken at face value, each read announced the next one. A hunt ran around the
+clock for both locks, logging "no new log record within 120 s" about 750 times a
+day. A real operation joined the running hunt and waited out its 30-second
+back-off: a fingerprint at the door was published 30 seconds late, after the
+entry delay, while the resident was disarming by hand.
+
+So a counter move seen while the lock is connected, or within 3 seconds of one
+of our reads, is treated as our own echo and ignored. A change in the state
+bytes that follow the counter (motor, door, alarms) always counts, connected or
+not. A real move now wakes a running hunt out of its back-off instead of
+queueing behind it.
+
+What this gives up: an operation that leaves the state unchanged (a fingerprint
+on a lock that is already unlocked) and happens while Home Assistant is
+connected is published by the next read that happens, not straight away.

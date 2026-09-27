@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+import contextlib
 
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
@@ -16,6 +17,18 @@ from .lock_log import LockLogEntry, async_read_log, collapse
 # ones that leave the lock state unchanged (locking an already-locked door).
 # Watching it catches operations a state-change trigger would miss.
 SEQUENCE_BYTE = 6
+# The bytes after it carry the lock's state (motor status, door, alarms). They
+# only move when something really happened to the lock.
+STATE_BYTES = slice(SEQUENCE_BYTE + 1, None)
+
+# The counter also moves when Home Assistant itself talks to the lock: reading
+# the log bumps it, and PySwitchbot answers every bump with a status poll of
+# its own. Taken at face value, each read announced the next one, so a hunt
+# ran around the clock for both locks and a real operation waited out its
+# 30 s back-off - a fingerprint published after the entry delay had expired.
+# A counter move seen while the lock is connected, or this soon after one of
+# our reads, is our own echo. A state change is never treated as one.
+ECHO_GRACE = 3
 
 # The counter moves when the operation *starts*, but the record is only
 # committed once the motor has finished, so a read fired straight off the
@@ -48,9 +61,12 @@ class LockLogWatcher:
         self._last_timestamp = 0
         self.last_operation: LockLogEntry | None = None
         self._last_sequence: int | None = None
+        self._last_state: bytes | None = None
+        self._last_read_end = float("-inf")
         self._cancel: Callable[[], None] | None = None
         self._hunt: asyncio.Task | None = None
         self._pending = False
+        self._wake = asyncio.Event()
 
     @property
     def device(self):
@@ -104,15 +120,22 @@ class LockLogWatcher:
         if data is None or len(data) <= SEQUENCE_BYTE:
             return
         sequence = data[SEQUENCE_BYTE]
-        if sequence == self._last_sequence:
+        state = bytes(data[STATE_BYTES])
+        if sequence == self._last_sequence and state == self._last_state:
             return
         first_seen = self._last_sequence is None
+        state_moved = state != self._last_state
         self._last_sequence = sequence
+        self._last_state = state
         if first_seen:
             return
-        # A counter move during a hunt is never dropped: the running hunt picks
-        # the flag up and starts over with a fresh deadline.
+        if not state_moved and self._is_echo():
+            LOGGER.debug("%s: counter moved under our own BLE traffic", self.title)
+            return
+        # A real move during a hunt is never dropped: it wakes the running hunt
+        # out of its back-off, which starts over with a fresh deadline.
         self._pending = True
+        self._wake.set()
         if self._hunt is None or self._hunt.done():
             # Background, because a hunt runs for up to READ_TIMEOUT and a tracked
             # task that long blocks Home Assistant's start phase: a lock reporting
@@ -121,14 +144,28 @@ class LockLogWatcher:
                 self.hass, self._async_hunt(), name=f"{self.title} log hunt"
             )
 
+    def _is_echo(self) -> bool:
+        """Return True when a counter move is explained by our own BLE traffic.
+
+        The device object is shared with the core switchbot integration, so
+        its client covers that integration's connections as well as ours.
+        """
+        if self._read_lock.locked():
+            return True
+        if self.hass.loop.time() - self._last_read_end < ECHO_GRACE:
+            return True
+        client = getattr(self.device, "_client", None)
+        return client is not None and client.is_connected
+
     async def _async_hunt(self) -> None:
         """Read until the record behind the counter move appears, or give up."""
         while self._pending:
             self._pending = False
+            self._wake.clear()
             deadline = self.hass.loop.time() + READ_TIMEOUT
             attempt = 0
             found = False
-            while True:
+            while not self._pending:
                 if await self._async_read():
                     found = True
                     # One more read: a lock/unlock and the door record that
@@ -143,8 +180,9 @@ class LockLogWatcher:
                 remaining = deadline - self.hass.loop.time()
                 if remaining <= 0:
                     break
-                await asyncio.sleep(min(wait, remaining))
-            if not found:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._wake.wait(), min(wait, remaining))
+            if not found and not self._pending:
                 LOGGER.warning(
                     "%s: no new log record within %s s of the lock reporting activity",
                     self.title,
@@ -165,6 +203,8 @@ class LockLogWatcher:
             except Exception:  # noqa: BLE001 - a BLE read must never kill the watcher
                 LOGGER.exception("%s: failed to read the lock log", self.title)
                 return False
+            finally:
+                self._last_read_end = self.hass.loop.time()
 
             if not entries:
                 return False
