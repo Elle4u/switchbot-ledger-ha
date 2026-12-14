@@ -37,6 +37,7 @@ SOURCES = {
     0x00: "remote",
     0x0F: "keypad",
     0x10: "manual",
+    0x13: "scheduled_lock",
     0x16: "lock_button",
 }
 # payload byte 1: which kind of credential the keypad accepted.
@@ -44,6 +45,8 @@ CREDENTIALS = {
     0x01: "pin",
     0x02: "nfc",
     0x03: "fingerprint",
+    0x06: "face",
+    0x08: "palm_vein",
 }
 
 RECORD_LEN = 14
