@@ -20,6 +20,7 @@ LOCK_SENSOR_TYPES: Final = {
     "lock_pro",
     "lock_pro_wifi",
     "lock_ultra",
+    "lock_ultra_max",
     "lock_vision",
     "lock_vision_pro",
 }
