@@ -27,6 +27,16 @@
       "operation": {
         "name": "Operation"
       }
+    },
+    "button": {
+      "sync_clock": {
+        "name": "Synchronise clock"
+      }
+    },
+    "sensor": {
+      "last_clock_sync": {
+        "name": "Last successful clock sync"
+      }
     }
   },
   "options": {

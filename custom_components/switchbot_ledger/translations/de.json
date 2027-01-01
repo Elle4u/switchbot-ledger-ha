@@ -1,0 +1,14 @@
+{
+  "entity": {
+    "button": {
+      "sync_clock": {
+        "name": "Uhrzeit synchronisieren"
+      }
+    },
+    "sensor": {
+      "last_clock_sync": {
+        "name": "Letzte erfolgreiche Zeitsynchronisation"
+      }
+    }
+  }
+}
