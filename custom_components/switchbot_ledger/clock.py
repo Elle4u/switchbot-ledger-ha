@@ -21,8 +21,16 @@ class LockClock:
         self._busy = False
 
     async def async_daily(self, now: datetime) -> None:
-        """Run once at the configured local time."""
-        await self.async_sync()
+        """Retry only scheduled failures, stopping after any successful write."""
+        previous = self.last_success
+        for attempt in range(4):
+            if attempt:
+                await asyncio.sleep(15 * 60)
+                if self.last_success != previous:
+                    return
+            if await self.async_sync():
+                return
+        _LOGGER.error("%s: daily clock sync failed after four attempts", self.watcher.title)
 
     async def async_sync(self) -> bool:
         """Never queue a second write or retry a stale timestamp."""

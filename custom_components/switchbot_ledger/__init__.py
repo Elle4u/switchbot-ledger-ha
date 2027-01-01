@@ -9,10 +9,11 @@ SwitchBot keypad. One config entry per lock.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -89,9 +90,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: SwitchbotLedgerConfigEnt
     clock = None
     if lock_entry.data.get("sensor_type") == "lock_ultra_max":
         clock = LockClock(watcher)
+
+        @callback
+        def start_clock_sync(now: datetime) -> None:
+            """Bind the whole retry cycle to this entry's lifetime."""
+            entry.async_create_background_task(
+                hass, clock.async_daily(now), "switchbot_ledger_clock_sync"
+            )
+
         entry.async_on_unload(
             async_track_time_change(
-                hass, clock.async_daily, hour=12, minute=15, second=0
+                hass, start_clock_sync, hour=12, minute=15, second=0
             )
         )
     entry.runtime_data = RuntimeData(
