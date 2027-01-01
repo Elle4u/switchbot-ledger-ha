@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 
 from homeassistant.components import bluetooth
 from homeassistant.components.sensor import (
+    RestoreSensor,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
@@ -81,6 +82,8 @@ async def async_setup_entry(
     ]
     if (address := data.keypad_address) is not None:
         entities.append(KeypadBatterySensor(address, data.device_info))
+    if data.clock is not None:
+        entities.append(ClockSensor(data))
     async_add_entities(entities)
 
 
@@ -172,3 +175,36 @@ class KeypadBatterySensor(SensorEntity):
             return
         self._attr_native_value = keypad.battery
         self.async_write_ha_state()
+
+
+class ClockSensor(RestoreSensor):
+    """Time of the last acknowledged clock write, including before a restart."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "last_clock_sync"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_should_poll = False
+
+    def __init__(self, data: RuntimeData) -> None:
+        self._attr_device_info = data.device_info
+        self._attr_unique_id = f"{data.watcher.address}_last_clock_sync"
+        assert data.clock is not None
+        self._clock = data.clock
+
+    async def async_added_to_hass(self) -> None:
+        """Keep the previous acknowledgement until a new one arrives."""
+        await super().async_added_to_hass()
+        previous = await self.async_get_last_sensor_data()
+        if previous and isinstance(previous.native_value, datetime):
+            if self._clock.last_success is None:
+                self._clock.last_success = previous.native_value
+        self._clock.listeners.add(self.async_write_ha_state)
+        self.async_on_remove(
+            lambda: self._clock.listeners.discard(self.async_write_ha_state)
+        )
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the last successful acknowledgement."""
+        return self._clock.last_success

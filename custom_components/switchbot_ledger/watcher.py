@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 import contextlib
+from datetime import datetime
 
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 
+from .clock import async_write_utc
 from .const import LOGGER, SWITCHBOT_MFR_ID
 from .lock_log import LockLogEntry, async_read_log, collapse
 
@@ -188,6 +190,14 @@ class LockLogWatcher:
                     self.title,
                     READ_TIMEOUT,
                 )
+
+    async def async_set_utc(self) -> datetime:
+        """Serialise clock writes with log reads, leaving the log cursor intact."""
+        async with self._read_lock:
+            try:
+                return await async_write_utc(self.device)
+            finally:
+                self._last_read_end = self.hass.loop.time()
 
     async def _async_read(self, announce: bool = True, limit: int = 20) -> bool:
         """Read records newer than the last one seen and fan them out.

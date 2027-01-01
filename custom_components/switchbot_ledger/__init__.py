@@ -16,11 +16,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.event import async_track_time_change
 
+from .clock import LockClock
 from .const import CONF_KEYPAD_ADDRESS, CONF_LOCK_ENTRY_ID, DOMAIN, LOGGER
 from .watcher import LockLogWatcher
 
-PLATFORMS = [Platform.EVENT, Platform.SENSOR]
+PLATFORMS = [Platform.BUTTON, Platform.EVENT, Platform.SENSOR]
 
 type SwitchbotLedgerConfigEntry = ConfigEntry[RuntimeData]
 
@@ -30,6 +32,7 @@ class RuntimeData:
     """Everything the platforms need."""
 
     watcher: LockLogWatcher
+    clock: LockClock | None
     keypad_address: str | None
     device_info: DeviceInfo
 
@@ -83,7 +86,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: SwitchbotLedgerConfigEnt
     entry.async_on_unload(watcher.async_stop)
 
     LOGGER.debug("Watching %s", watcher.title)
+    clock = None
+    if lock_entry.data.get("sensor_type") == "lock_ultra_max":
+        clock = LockClock(watcher)
+        entry.async_on_unload(
+            async_track_time_change(
+                hass, clock.async_daily, hour=12, minute=15, second=0
+            )
+        )
     entry.runtime_data = RuntimeData(
+        clock=clock,
         watcher=watcher,
         # The keypad can be chosen or changed after setup, via the options flow.
         keypad_address=entry.options.get(
